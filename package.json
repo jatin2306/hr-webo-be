@@ -1,0 +1,54 @@
+{
+  "name": "webologyx-email-recruitment-backend",
+  "version": "1.0.0",
+  "description": "Backend API for Webologyx Technologies – Email & Recruitment Management Dashboard",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "seed:admin": "node scripts/seedAdmin.js"
+  },
+  "keywords": [
+    "webologyx",
+    "express",
+    "mongodb",
+    "recruitment",
+    "email"
+  ],
+  "author": "Webologyx Technologies",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1192.0",
+    "@aws-sdk/lib-storage": "^3.1192.0",
+    "@aws-sdk/s3-request-presigner": "^3.1192.0",
+    "bcryptjs": "^3.0.3",
+    "bullmq": "^6.7.15",
+    "cors": "^2.8.5",
+    "crypto-js": "^4.2.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
+    "express-validator": "^7.3.2",
+    "file-type": "^22.3.0",
+    "googleapis": "^191.0.0",
+    "helmet": "^8.0.0",
+    "ioredis": "^6.2.0",
+    "jsonwebtoken": "^9.0.3",
+    "mammoth": "^1.13.1",
+    "mongoose": "^8.9.3",
+    "morgan": "^1.10.0",
+    "multer": "^2.5.0",
+    "pdf-parse": "^2.4.5",
+    "swagger-jsdoc": "^6.3.0",
+    "swagger-ui-express": "^5.0.1",
+    "uuid": "^14.0.3",
+    "word-extractor": "^1.0.4"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}
