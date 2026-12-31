@@ -15,6 +15,7 @@ const { RESUME_EXTENSIONS } = require('../utils/resumeIdentify');
 const { processResume } = require('./resumeProcess.service');
 const ApiError = require('../utils/ApiError');
 const env = require('../config/env');
+const { findActiveJob } = require('./jobPosting.service');
 
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -217,6 +218,12 @@ const submitJobApplication = async ({ body, file }) => {
   }
 
   const fields = validateApplicationPayload(body);
+  const activeJob = await findActiveJob(fields.jobId);
+  if (!activeJob) {
+    throw new ApiError(400, 'This job is no longer accepting applications');
+  }
+  fields.jobId = activeJob.jobId || activeJob.slug;
+  fields.appliedPosition = activeJob.title;
   validateResumeFile(file);
 
   const admin = await resolveOwnerAdmin();

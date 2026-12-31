@@ -1,6 +1,11 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { submitApplication } = require('../controllers/jobApplication.controller');
+const { submitInquiry } = require('../controllers/contactInquiry.controller');
+const {
+  listPublicJobs,
+  getPublicJob,
+} = require('../controllers/jobPosting.controller');
 const uploadResume = require('../middlewares/uploadResume');
 
 const router = express.Router();
@@ -115,11 +120,77 @@ const jobApplicationLimiter = rateLimit({
  *       429:
  *         description: Rate limited
  */
+router.get('/jobs', listPublicJobs);
+router.get('/jobs/:slug', getPublicJob);
+
 router.post(
   '/job-applications',
   jobApplicationLimiter,
   uploadResume,
   submitApplication
 );
+
+const contactInquiryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message:
+      'Too many contact inquiries from this IP. Please try again after 15 minutes.',
+    errors: [],
+    data: null,
+  },
+});
+
+/**
+ * @openapi
+ * /api/public/contact-inquiries:
+ *   post:
+ *     tags: [Public]
+ *     summary: Submit a contact inquiry from the company website
+ *     description: |
+ *       Public JSON endpoint for the website contact form.
+ *       Stores the inquiry and emails HR at CONTACT_NOTIFY_EMAIL.
+ *       Spam protection: honeypot fields `website`, `companyUrl`, or `fax` (leave empty).
+ *     security: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - name
+ *               - email
+ *               - projectType
+ *               - message
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 example: Anita Sharma
+ *               email:
+ *                 type: string
+ *                 format: email
+ *                 example: anita.sharma@example.com
+ *               projectType:
+ *                 type: string
+ *                 example: SaaS Apps
+ *               message:
+ *                 type: string
+ *                 example: We need a customer portal for our operations team.
+ *               website:
+ *                 type: string
+ *                 description: Honeypot — leave empty
+ *     responses:
+ *       201:
+ *         description: Inquiry accepted
+ *       400:
+ *         description: Validation error
+ *       429:
+ *         description: Rate limited
+ */
+router.post('/contact-inquiries', contactInquiryLimiter, submitInquiry);
 
 module.exports = router;

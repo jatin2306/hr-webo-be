@@ -2,6 +2,7 @@ const app = require('./app');
 const env = require('./config/env');
 const connectDB = require('./config/db');
 const { ensureAdmin } = require('./utils/ensureAdmin');
+const { ensureCareerJobs } = require('./services/jobPosting.service');
 const {
   initEmailSyncJobs,
   shutdownEmailSyncJobs,
@@ -10,13 +11,22 @@ const {
   initResumeProcessJobs,
   shutdownResumeProcessJobs,
 } = require('./jobs/resumeProcess.queue');
+const {
+  initDailySyncCron,
+  shutdownDailySyncCron,
+} = require('./jobs/dailySync.cron');
 
 const startServer = async () => {
   try {
     await connectDB();
     await ensureAdmin();
+    const careerSeed = await ensureCareerJobs();
+    if (careerSeed.seeded) {
+      console.log(`Seeded ${careerSeed.count} career jobs`);
+    }
     await initEmailSyncJobs();
     await initResumeProcessJobs();
+    await initDailySyncCron();
 
     const server = app.listen(env.port, () => {
       console.log(
@@ -38,6 +48,7 @@ const startServer = async () => {
     const shutdown = async (signal) => {
       console.log(`\n${signal} received. Shutting down gracefully...`);
       try {
+        shutdownDailySyncCron();
         await shutdownEmailSyncJobs();
         await shutdownResumeProcessJobs();
       } catch (err) {

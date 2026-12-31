@@ -40,11 +40,15 @@ const env = {
   googlePubSubTopic: process.env.GOOGLE_PUBSUB_TOPIC || '',
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5174',
 
-  // Email sync
-  emailSyncIntervalMs: Number(process.env.EMAIL_SYNC_INTERVAL_MS) || 5 * 60 * 1000,
-  emailSyncInitialMaxResults:
-    Number(process.env.EMAIL_SYNC_INITIAL_MAX_RESULTS) || 50,
+  // Email sync — 0 max results means import the full inbox
+  emailSyncIntervalMs:
+    Number(process.env.EMAIL_SYNC_INTERVAL_MS) || 60 * 60 * 1000,
+  emailSyncInitialMaxResults: (() => {
+    const parsed = Number(process.env.EMAIL_SYNC_INITIAL_MAX_RESULTS);
+    return Number.isFinite(parsed) ? parsed : 0;
+  })(),
   emailSyncEnabled: process.env.EMAIL_SYNC_ENABLED !== 'false',
+  syncJobStaleMs: Number(process.env.SYNC_JOB_STALE_MS) || 2 * 60 * 60 * 1000,
 
   // Redis / BullMQ (optional — falls back to in-process scheduler)
   redisUrl: process.env.REDIS_URL || '',
@@ -72,7 +76,7 @@ const env = {
   // Resume / candidate processing
   resumeProcessEnabled: process.env.RESUME_PROCESS_ENABLED !== 'false',
   resumeProcessIntervalMs:
-    Number(process.env.RESUME_PROCESS_INTERVAL_MS) || 2 * 60 * 1000,
+    Number(process.env.RESUME_PROCESS_INTERVAL_MS) || 60 * 60 * 1000,
 
   // Website job applications land under this admin's Candidate list
   websiteApplicationsAdminId: process.env.WEBSITE_APPLICATIONS_ADMIN_ID || '',
@@ -80,6 +84,20 @@ const env = {
     process.env.WEBSITE_APPLICATIONS_ADMIN_EMAIL ||
     process.env.ADMIN_EMAIL ||
     '',
+
+  // Website contact inquiries notify this inbox
+  contactNotifyEmail:
+    process.env.CONTACT_NOTIFY_EMAIL || 'hr@webologyx.com',
+  smtpHost: process.env.SMTP_HOST || '',
+  smtpPort: Number(process.env.SMTP_PORT) || 587,
+  smtpSecure: process.env.SMTP_SECURE === 'true',
+  smtpUser: process.env.SMTP_USER || '',
+  smtpPass: process.env.SMTP_PASS || '',
+  smtpFrom:
+    process.env.SMTP_FROM ||
+    process.env.SMTP_USER ||
+    'Webologyx Technologies <hr@webologyx.com>',
+  smtpHeloHost: process.env.SMTP_HELO_HOST || 'webologyx.com',
 };
 
 env.s3Configured = Boolean(

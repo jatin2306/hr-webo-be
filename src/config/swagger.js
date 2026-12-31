@@ -75,7 +75,20 @@ Backend API for **Webologyx Technologies** – Email & Recruitment Management Da
     {
       name: 'Public',
       description:
-        'Unauthenticated company-website endpoints (job applications). Rate-limited with spam honeypot fields.',
+        'Unauthenticated company-website endpoints (job applications and contact inquiries). Rate-limited with spam honeypot fields.',
+    },
+    {
+      name: 'Contact Inquiries',
+      description:
+        'Website contact-form submissions stored for the HR dashboard',
+    },
+    {
+      name: 'Sync Logs',
+      description: 'Hourly email and resume sync run history',
+    },
+    {
+      name: 'Jobs',
+      description: 'Career job postings managed from the HR dashboard',
     },
   ],
   components: {

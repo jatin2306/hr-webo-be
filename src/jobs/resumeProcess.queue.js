@@ -54,7 +54,7 @@ const enqueueResumeScan = async ({ adminId } = {}) => {
     return { mode: 'bullmq' };
   }
 
-  runInline(() => processPendingCandidateEmails({ adminId, limit: 40 }));
+  runInline(() => processPendingCandidateEmails({ adminId }));
   return { mode: 'inline' };
 };
 
@@ -90,7 +90,6 @@ const processQueueJob = async (job) => {
   if (job.name === 'scan-pending' || job.data?.type === 'scan-pending') {
     await processPendingCandidateEmails({
       adminId: job.data.adminId || undefined,
-      limit: 40,
     });
     return;
   }
@@ -125,21 +124,8 @@ const initResumeProcessJobs = async () => {
         console.error(`Resume job ${job?.id} failed:`, err.message);
       });
 
-      await resumeQueue.add(
-        'scan-pending',
-        { type: 'scan-pending' },
-        {
-          repeat: { every: env.resumeProcessIntervalMs },
-          jobId: 'resume-scan-repeatable',
-          removeOnComplete: true,
-          removeOnFail: 20,
-        }
-      );
-
       usingBullmq = true;
-      console.log(
-        `Resume process queue: BullMQ (every ${env.resumeProcessIntervalMs}ms)`
-      );
+      console.log('Resume process queue: BullMQ (manual jobs; hourly cron handles automatic scans)');
       return;
     } catch (error) {
       console.warn(
@@ -150,16 +136,6 @@ const initResumeProcessJobs = async () => {
 
   usingBullmq = false;
   console.log('Resume process queue: in-process fallback');
-
-  fallbackTimer = setInterval(() => {
-    processPendingCandidateEmails({ limit: 40 }).catch((err) => {
-      console.error('Scheduled resume scan failed:', err.message);
-    });
-  }, env.resumeProcessIntervalMs);
-
-  if (typeof fallbackTimer.unref === 'function') {
-    fallbackTimer.unref();
-  }
 };
 
 const shutdownResumeProcessJobs = async () => {

@@ -368,7 +368,50 @@ const processCandidateEmail = async (emailId) => {
 /**
  * Scan and process pending candidate emails for an admin (or all).
  */
-const processPendingCandidateEmails = async ({ adminId, limit = 25 } = {}) => {
+const recoverStuckProcessing = async () => {
+  await Email.updateMany(
+    { processingStatus: PROCESSING_STATUS.PROCESSING },
+    { $set: { processingStatus: PROCESSING_STATUS.PENDING } }
+  );
+  await Resume.updateMany(
+    { extractionStatus: RESUME_STATUS.PROCESSING },
+    { $set: { extractionStatus: RESUME_STATUS.PENDING } }
+  );
+};
+
+const processPendingResumes = async ({ adminId } = {}) => {
+  const filter = {
+    extractionStatus: {
+      $in: [RESUME_STATUS.PENDING, RESUME_STATUS.FAILED],
+    },
+  };
+
+  if (adminId) {
+    filter.connectedBy = adminId;
+  }
+
+  const resumes = await Resume.find(filter).select('_id');
+  const summary = { processed: 0, failed: 0 };
+
+  for (const resume of resumes) {
+    try {
+      const result = await processResume(resume._id);
+      if (result?.resume?.extractionStatus === RESUME_STATUS.FAILED) {
+        summary.failed += 1;
+      } else {
+        summary.processed += 1;
+      }
+    } catch (error) {
+      summary.failed += 1;
+    }
+  }
+
+  return summary;
+};
+
+const processPendingCandidateEmails = async ({ adminId, limit } = {}) => {
+  await recoverStuckProcessing();
+
   // Classify first so resume-bearing mails become candidate_application
   const filter = {
     hasAttachments: true,
@@ -381,37 +424,60 @@ const processPendingCandidateEmails = async ({ adminId, limit = 25 } = {}) => {
     filter.connectedBy = adminId;
   }
 
-  const emails = await Email.find(filter).sort({ receivedAt: -1 }).limit(limit);
+  const batchSize = limit && limit > 0 ? limit : 40;
+  const unlimited = !limit || limit <= 0;
+  const seenIds = [];
   const summary = { processed: 0, skipped: 0, failed: 0, details: [] };
 
-  for (const email of emails) {
-    const category = classifyEmailDocument(email);
-    if (email.category !== category) {
-      email.category = category;
-      await email.save();
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const query = seenIds.length ? { ...filter, _id: { $nin: seenIds } } : filter;
+    const emails = await Email.find(query).sort({ receivedAt: -1 }).limit(batchSize);
+
+    if (!emails.length) {
+      break;
     }
 
-    if (category !== EMAIL_CATEGORY.CANDIDATE_APPLICATION) {
-      summary.skipped += 1;
-      continue;
-    }
-
-    try {
-      const result = await processCandidateEmail(email._id);
-      if (result.skipped) {
-        summary.skipped += 1;
-      } else {
-        summary.processed += 1;
+    for (const email of emails) {
+      seenIds.push(email._id);
+      const category = classifyEmailDocument(email);
+      if (email.category !== category) {
+        email.category = category;
+        await email.save();
       }
-      summary.details.push({ emailId: email._id, ...result });
-    } catch (error) {
-      summary.failed += 1;
-      summary.details.push({
-        emailId: email._id,
-        error: error.message,
-      });
+
+      if (category !== EMAIL_CATEGORY.CANDIDATE_APPLICATION) {
+        email.processingStatus = PROCESSING_STATUS.PROCESSED;
+        await email.save();
+        summary.skipped += 1;
+        continue;
+      }
+
+      try {
+        const result = await processCandidateEmail(email._id);
+        if (result.skipped) {
+          summary.skipped += 1;
+        } else {
+          summary.processed += 1;
+        }
+        summary.details.push({ emailId: email._id, ...result });
+      } catch (error) {
+        summary.failed += 1;
+        summary.details.push({
+          emailId: email._id,
+          error: error.message,
+        });
+      }
+    }
+
+    if (!unlimited) {
+      break;
     }
   }
+
+  const resumeSummary = await processPendingResumes({ adminId });
+  summary.resumesProcessed = resumeSummary.processed;
+  summary.resumesFailed = resumeSummary.failed;
 
   return summary;
 };
@@ -451,6 +517,8 @@ module.exports = {
   processResume,
   processCandidateEmail,
   processPendingCandidateEmails,
+  processPendingResumes,
+  recoverStuckProcessing,
   reprocessCandidate,
   ensureResumeRecord,
 };

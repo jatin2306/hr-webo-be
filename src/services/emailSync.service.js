@@ -181,6 +181,18 @@ const upsertEmailFromMessage = async ({
       category: 'pending',
     });
 
+    try {
+      const {
+        mapEmailToInquiry,
+      } = require('./contactInquirySync.service');
+      await mapEmailToInquiry(email);
+    } catch (mapError) {
+      console.error(
+        `Failed to map contact inquiry from email ${email._id}:`,
+        mapError.message
+      );
+    }
+
     return { created: true, email, attachmentsDownloaded };
   } catch (error) {
     // Duplicate key from concurrent sync — treat as skip
@@ -208,20 +220,26 @@ const fetchFullMessage = async (gmail, messageId) => {
 /**
  * Initial / full-ish sync: list recent inbox messages and import new ones.
  */
-const syncAccountInitial = async (gmail, account) => {
+const syncAccountInitial = async (gmail, account, { onProgress } = {}) => {
   let pageToken;
   let fetched = 0;
   let skipped = 0;
   let attachmentsDownloaded = 0;
   let processed = 0;
   const maxResults = env.emailSyncInitialMaxResults;
+  const unlimited = !maxResults || maxResults <= 0;
 
   do {
+    const remaining = unlimited ? 50 : Math.min(50, maxResults - processed);
+    if (remaining <= 0) {
+      break;
+    }
+
     const listRes = await withGmailRetry(() =>
       gmail.users.messages.list({
         userId: 'me',
         labelIds: ['INBOX'],
-        maxResults: Math.min(50, maxResults - processed),
+        maxResults: remaining,
         pageToken,
       })
     );
@@ -229,7 +247,7 @@ const syncAccountInitial = async (gmail, account) => {
     const messages = listRes.data.messages || [];
 
     for (const item of messages) {
-      if (processed >= maxResults) {
+      if (!unlimited && processed >= maxResults) {
         break;
       }
 
@@ -250,8 +268,14 @@ const syncAccountInitial = async (gmail, account) => {
       processed += 1;
     }
 
+    if (typeof onProgress === 'function') {
+      await onProgress({ fetched, skipped, attachmentsDownloaded });
+    }
+
     pageToken =
-      processed >= maxResults ? undefined : listRes.data.nextPageToken;
+      !unlimited && processed >= maxResults
+        ? undefined
+        : listRes.data.nextPageToken;
   } while (pageToken);
 
   const profile = await withGmailRetry(() =>
@@ -271,7 +295,7 @@ const syncAccountInitial = async (gmail, account) => {
 /**
  * Incremental sync using Gmail history API.
  */
-const syncAccountIncremental = async (gmail, account) => {
+const syncAccountIncremental = async (gmail, account, { onProgress } = {}) => {
   let pageToken;
   let fetched = 0;
   let skipped = 0;
@@ -310,7 +334,7 @@ const syncAccountIncremental = async (gmail, account) => {
     const status = error?.code || error?.response?.status;
     // historyId too old / invalid — fall back to initial sync
     if (status === 404 || status === 400) {
-      return syncAccountInitial(gmail, account);
+      return syncAccountInitial(gmail, account, { onProgress });
     }
     throw error;
   }
@@ -337,6 +361,13 @@ const syncAccountIncremental = async (gmail, account) => {
       } else {
         skipped += 1;
       }
+
+      if (
+        typeof onProgress === 'function' &&
+        (fetched + skipped) % 25 === 0
+      ) {
+        await onProgress({ fetched, skipped, attachmentsDownloaded });
+      }
     } catch (error) {
       // Skip deleted/missing messages
       if (error?.code === 404) {
@@ -345,6 +376,10 @@ const syncAccountIncremental = async (gmail, account) => {
       }
       throw error;
     }
+  }
+
+  if (typeof onProgress === 'function') {
+    await onProgress({ fetched, skipped, attachmentsDownloaded });
   }
 
   if (!latestHistoryId) {
@@ -368,7 +403,7 @@ const syncAccountIncremental = async (gmail, account) => {
  * Sync a single Gmail account.
  * @param {string} accountId
  */
-const syncGmailAccount = async (accountId) => {
+const syncGmailAccount = async (accountId, { fullInbox = false, onProgress } = {}) => {
   const { gmail, account } = await getAuthenticatedGmailClient(accountId);
 
   account.syncStatus = 'syncing';
@@ -377,9 +412,10 @@ const syncGmailAccount = async (accountId) => {
   await account.save();
 
   try {
-    const result = account.historyId
-      ? await syncAccountIncremental(gmail, account)
-      : await syncAccountInitial(gmail, account);
+    const result =
+      fullInbox || !account.historyId
+        ? await syncAccountInitial(gmail, account, { onProgress })
+        : await syncAccountIncremental(gmail, account, { onProgress });
 
     account.historyId = result.historyId || account.historyId;
     account.lastSyncAt = new Date();
@@ -405,7 +441,7 @@ const syncGmailAccount = async (accountId) => {
  * Run a SyncJob document against one or more accounts.
  * @param {string} syncJobId
  */
-const runSyncJob = async (syncJobId) => {
+const runSyncJob = async (syncJobId, { fullInbox = false, onProgress } = {}) => {
   const job = await SyncJob.findById(syncJobId);
 
   if (!job) {
@@ -439,13 +475,32 @@ const runSyncJob = async (syncJobId) => {
   }
 
   for (const account of accounts) {
+    const baseFetched = job.emailsFetched;
+    const baseSkipped = job.emailsSkipped;
+    const baseAttachments = job.attachmentsDownloaded;
+
     try {
-      const result = await syncGmailAccount(account._id.toString());
-      job.emailsFetched += result.fetched || 0;
-      job.emailsSkipped += result.skipped || 0;
-      job.attachmentsDownloaded += result.attachmentsDownloaded || 0;
+      const result = await syncGmailAccount(account._id.toString(), {
+        fullInbox,
+        onProgress: async (progress) => {
+          job.emailsFetched = baseFetched + (progress.fetched || 0);
+          job.emailsSkipped = baseSkipped + (progress.skipped || 0);
+          job.attachmentsDownloaded =
+            baseAttachments + (progress.attachmentsDownloaded || 0);
+          await job.save();
+          if (typeof onProgress === 'function') {
+            await onProgress(job);
+          }
+        },
+      });
+      job.emailsFetched = baseFetched + (result.fetched || 0);
+      job.emailsSkipped = baseSkipped + (result.skipped || 0);
+      job.attachmentsDownloaded = baseAttachments + (result.attachmentsDownloaded || 0);
       job.accountsCompleted += 1;
       await job.save();
+      if (typeof onProgress === 'function') {
+        await onProgress(job);
+      }
     } catch (error) {
       job.accountErrors.push({
         gmailAccountId: account._id,
@@ -454,6 +509,9 @@ const runSyncJob = async (syncJobId) => {
       });
       job.accountsCompleted += 1;
       await job.save();
+      if (typeof onProgress === 'function') {
+        await onProgress(job);
+      }
     }
   }
 
@@ -484,6 +542,27 @@ const runSyncJob = async (syncJobId) => {
 /**
  * Create a sync job for an admin (queued — processed by worker).
  */
+const recoverStaleSyncJobs = async () => {
+  const cutoff = new Date(Date.now() - env.syncJobStaleMs);
+
+  await SyncJob.updateMany(
+    {
+      status: { $in: [SYNC_JOB_STATUS.QUEUED, SYNC_JOB_STATUS.RUNNING] },
+      $or: [
+        { startedAt: { $lte: cutoff } },
+        { startedAt: null, createdAt: { $lte: cutoff } },
+      ],
+    },
+    {
+      $set: {
+        status: SYNC_JOB_STATUS.FAILED,
+        completedAt: new Date(),
+        message: 'Marked failed because the sync job stalled',
+      },
+    }
+  );
+};
+
 const createSyncJob = async ({
   adminId,
   gmailAccountIds = [],
@@ -517,6 +596,8 @@ const createSyncJob = async ({
  * Latest sync status for an admin (active job + account checkpoints).
  */
 const getSyncStatus = async (adminId) => {
+  await recoverStaleSyncJobs();
+
   const latestJob = await SyncJob.findOne({ adminId })
     .sort({ createdAt: -1 })
     .lean();
@@ -539,7 +620,7 @@ const getSyncStatus = async (adminId) => {
     activeJob: activeJob || null,
     latestJob: latestJob || null,
     accounts,
-    pollingIntervalMs: env.emailSyncIntervalMs,
+    pollingIntervalMs: 3000,
     syncEnabled: env.emailSyncEnabled,
   };
 };
@@ -549,5 +630,6 @@ module.exports = {
   runSyncJob,
   createSyncJob,
   getSyncStatus,
+  recoverStaleSyncJobs,
   withGmailRetry,
 };

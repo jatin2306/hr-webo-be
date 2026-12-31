@@ -4,6 +4,7 @@ const env = require('../config/env');
 const {
   runSyncJob,
   createSyncJob,
+  recoverStaleSyncJobs,
 } = require('../services/emailSync.service');
 const GmailAccount = require('../models/GmailAccount');
 const { CONNECTION_STATUS } = require('../models/GmailAccount');
@@ -69,6 +70,8 @@ const enqueueSyncJob = async (syncJobId) => {
  * Schedule automatic sync for all connected accounts (grouped by admin).
  */
 const scheduleAllAccountsSync = async (triggeredBy = 'scheduler') => {
+  await recoverStaleSyncJobs();
+
   const accounts = await GmailAccount.find({
     connectionStatus: CONNECTION_STATUS.CONNECTED,
   }).select('connectedBy');
@@ -148,6 +151,10 @@ const startFallbackScheduler = () => {
     return;
   }
 
+  scheduleAllAccountsSync('scheduler').catch((err) => {
+    console.error('Initial email sync failed:', err.message);
+  });
+
   fallbackTimer = setInterval(() => {
     scheduleAllAccountsSync('scheduler').catch((err) => {
       console.error('Scheduled email sync failed:', err.message);
@@ -163,25 +170,14 @@ const startFallbackScheduler = () => {
  * Initialize background email synchronization.
  */
 const initEmailSyncJobs = async () => {
-  // Manual sync always works via enqueueSyncJob (BullMQ or inline).
+  // Automatic scheduling is owned by the hourly cron. Queues still handle manual jobs.
   if (!env.emailSyncEnabled) {
     console.log('Automatic email sync is disabled');
   }
 
   const redis = getRedisConnection();
 
-  if (redis && env.emailSyncEnabled) {
-    try {
-      await redis.ping();
-      await startBullmq(redis);
-      return;
-    } catch (error) {
-      console.warn(
-        `Redis unavailable (${error.message}). Falling back to in-process sync.`
-      );
-    }
-  } else if (redis && !env.emailSyncEnabled) {
-    // Redis present but auto sync off — still use BullMQ for manual jobs
+  if (redis) {
     try {
       await redis.ping();
       emailSyncQueue = new Queue(QUEUE_NAME, { connection: redis });
@@ -190,7 +186,7 @@ const initEmailSyncJobs = async () => {
         concurrency: 1,
       });
       usingBullmq = true;
-      console.log('Email sync queue: BullMQ (manual jobs only)');
+      console.log('Email sync queue: BullMQ (manual jobs; hourly cron handles automatic sync)');
       return;
     } catch (error) {
       console.warn(
@@ -199,9 +195,8 @@ const initEmailSyncJobs = async () => {
     }
   }
 
-  if (env.emailSyncEnabled) {
-    startFallbackScheduler();
-  }
+  usingBullmq = false;
+  console.log('Email sync queue: in-process fallback (manual jobs; hourly cron handles automatic sync)');
 };
 
 const shutdownEmailSyncJobs = async () => {
